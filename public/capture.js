@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const MAX_URLS = 100;
+  const MAX_URLS = 2000;
   const STABLE_CONCURRENCY = 4;
   const FAST_CONCURRENCY = 10;
   const FAST_FALLBACK_CONCURRENCY = 6;
@@ -46,6 +46,11 @@
     return supported;
   }
 
+  function numberLabel(index) {
+    const width = Math.max(3, String(state.urls.length).length);
+    return String(index + 1).padStart(width, "0");
+  }
+
   function isFamily(url) {
     try { return new URL(url).hostname === "ncpfa.famima.com"; }
     catch { return false; }
@@ -59,7 +64,7 @@
 
   function updateCounter() {
     const urls = extract(input.value);
-    counter.textContent = `検出：${urls.length} / ${MAX_URLS}件（同じURLも数えます）`;
+    counter.textContent = `検出：${urls.length} / ${MAX_URLS.toLocaleString("ja-JP")}件（同じURLも数えます）`;
     familyNotice.classList.toggle("hidden", !urls.some(isFamily));
     stableStart.classList.toggle("ready", urls.length > 0);
     fastStart.classList.toggle("ready", urls.length > 0);
@@ -131,7 +136,7 @@
       sourceBlob,
       processingMode,
       duplicate: false,
-      name: `${site}-coupon-${String(index + 1).padStart(3, "0")}${payload.barcode ? `-${payload.barcode}` : ""}.png`,
+      name: `${site}-coupon-${numberLabel(index)}${payload.barcode ? `-${payload.barcode}` : ""}.png`,
     };
   }
 
@@ -157,7 +162,7 @@
   async function renderItem(index) {
     const item = state.results[index];
     const card = state.cards[index];
-    const number = String(index + 1).padStart(3, "0");
+    const number = numberLabel(index);
     if (!item) {
       card.className = "item";
       card.innerHTML = `<div class="meta"><strong>${number} 処理待ち</strong></div>`;
@@ -172,7 +177,7 @@
     const duplicate = Number.isInteger(item.duplicateOf);
     card.className = `item${duplicate ? " duplicate" : ""}`;
     let badge = "";
-    if (duplicate) badge = `<span class="badge badgeDuplicate">⚠ ${String(item.duplicateOf + 1).padStart(3, "0")}番と重複</span>`;
+    if (duplicate) badge = `<span class="badge badgeDuplicate">⚠ ${numberLabel(item.duplicateOf)}番と重複</span>`;
     else if (!item.barcode) badge = '<span class="badge badgeUnknown">番号未取得・重複判定なし</span>';
     card.innerHTML = `
       <img src="${objectUrl}" loading="lazy" decoding="async" alt="クーポン ${index + 1}">
@@ -192,20 +197,25 @@
 
   async function recalculateDuplicates() {
     const seen = new Map();
+    const changed = [];
     for (const item of state.results) {
       if (!item?.ok) continue;
+      const previousDuplicateOf = item.duplicateOf;
       item.duplicate = false;
       delete item.duplicateOf;
-      if (!item.barcode) continue;
-      const key = `${item.site}:${item.barcode}`;
-      if (seen.has(key)) {
-        item.duplicate = true;
-        item.duplicateOf = seen.get(key);
-      } else {
-        seen.set(key, item.index);
+      if (item.barcode) {
+        const key = `${item.site}:${item.barcode}`;
+        if (seen.has(key)) {
+          item.duplicate = true;
+          item.duplicateOf = seen.get(key);
+        } else {
+          seen.set(key, item.index);
+        }
       }
+      // 2,000件でも全カードを描き直さず、重複表示が変わった分だけ更新します。
+      if (previousDuplicateOf !== item.duplicateOf) changed.push(item.index);
     }
-    await Promise.all(state.results.map((item, index) => item?.ok ? renderItem(index) : undefined));
+    await Promise.all(changed.map((index) => renderItem(index)));
   }
 
   function updateSummary(mode, seconds) {
@@ -284,7 +294,7 @@
 
     if (urls.length > MAX_URLS) {
       resultSection.classList.remove("hidden");
-      statusEl.textContent = `撮影は1回${MAX_URLS}件までです。${urls.length}件を分けて貼り付けてください。`;
+      statusEl.textContent = `撮影は1回${MAX_URLS.toLocaleString("ja-JP")}件までです。${urls.length.toLocaleString("ja-JP")}件を分けて貼り付けてください。`;
       statusEl.className = "status error";
       return;
     }
@@ -413,11 +423,12 @@
   const u16 = (value) => [value & 255, (value >>> 8) & 255];
   const u32 = (value) => [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, (value >>> 24) & 255];
 
-  async function makeZip(items) {
+  async function makeZip(items, onProgress) {
     const encoder = new TextEncoder();
     const localParts = [];
     const centralParts = [];
     let offset = 0;
+    let processed = 0;
     for (const item of items) {
       const blob = await ensurePng(item);
       const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -434,6 +445,8 @@
         ...u16(0), ...u16(0), ...u32(0), ...u32(offset), ...nameBytes,
       ]));
       offset += local.length + blob.size;
+      processed += 1;
+      if (onProgress && (processed % 25 === 0 || processed === items.length)) onProgress(processed);
     }
     const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
     const end = new Uint8Array([
@@ -452,8 +465,15 @@
     zipAll.disabled = true;
     zipUnique.disabled = true;
     try {
-      zipStatus.textContent = `ZIPを作成中… ${selected.length}枚`;
-      const zip = await makeZip(selected);
+      zipStatus.textContent = `ZIPを作成中… 0 / ${selected.length}枚`;
+      const zip = await makeZip(selected, (processed) => {
+        zipStatus.textContent = `ZIPを作成中… ${processed} / ${selected.length}枚`;
+      });
+      // 高速撮影のPNGはZIP用に作ったものなので、保持し続けず解放します。
+      // 安定撮影はプレビューにも使うため保持します。
+      for (const item of selected) {
+        if (item.processingMode !== "stable" && item.mimeType !== "image/png") delete item.pngBlob;
+      }
       const url = URL.createObjectURL(zip);
       const anchor = document.createElement("a");
       const stamp = new Date().toISOString().slice(0, 10).replaceAll("-", "");
@@ -462,7 +482,7 @@
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
-      zipStatus.textContent = `${includeDuplicates ? "全画像" : "重複を除いた画像"}の保存を開始しました（${selected.length}枚）`;
+      zipStatus.textContent = `${includeDuplicates ? "全画像" : "重複を除いた画像"}の保存を開始しました（${selected.length}枚・約${(zip.size / 1048576).toFixed(1)}MB）`;
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch {
       zipStatus.textContent = "ZIP保存に失敗しました。";

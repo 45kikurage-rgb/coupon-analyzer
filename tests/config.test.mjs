@@ -28,5 +28,5 @@ test("analysis UI accepts SB Gift and caps input at 2000 URLs", () => {
   assert.match(analyzer, /hostname === "sbg\.jp"/);
   assert.match(analyzer, /MAX_ANALYZE_URLS = 2000/);
   assert.match(analyzer, /ANALYZE_BATCH_SIZE = 100/);
-  assert.match(html, /解析は最大2,000件/);
+  assert.match(html, /解析・撮影は最大2,000件/);
 });
