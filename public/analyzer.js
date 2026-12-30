@@ -91,6 +91,11 @@
 
   function displayValue(item) {
     if (item.kind === "box") return { name:item.groupName || item.boxName || item.product, capacity:`残高 ${balanceText(item.balance, item.balanceUnit)}`, expiry:item.expiresOn || "—" };
+    if (item.site === "quocardpay") {
+      const capacity = item.status === "used" ? "利用済み（残高0円）"
+        : Number.isFinite(item.giftValueYen) ? `残高 ${item.giftValueYen.toLocaleString("ja-JP")}円` : "残高不明";
+      return { name:item.product || "QUOカードPay", capacity, expiry:item.expiresAt || item.expiresOn || "不明" };
+    }
     if (item.kind === "gift") return { name:`${item.brand || "ブランド不明"} ${item.product}`, capacity:item.capacity || "ギフト", expiry:item.expiresAt || item.expiresOn || "不明" };
     const capacity = item.size === "used" ? "利用済み" : item.capacity || (item.size === "unknown" ? "判定不能" : item.size === "other" ? "その他" : "容量表記なし");
     return { name:item.product, capacity, expiry:(item.site === "petit_gift" ? item.expiresAt : item.expiresOn) || "—" };
