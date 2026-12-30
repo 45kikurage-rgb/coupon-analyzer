@@ -97,6 +97,10 @@
     if (url.hostname === "gift.starbucks.co.jp") {
       return /^\/e\/[A-Za-z0-9_-]{8,200}\/?$/.test(url.pathname) ? "starbucks" : null;
     }
+    if (url.hostname === "br.quocardpay.jp") {
+      return url.href.length <= 2048 && !url.search && !url.hash &&
+        /^\/card\/[A-Za-z0-9]{16}\/?$/.test(url.pathname) ? "quocardpay" : null;
+    }
     return null;
   }
 
